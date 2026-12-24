@@ -8,7 +8,8 @@
  <p class="hint">Руки остаются 2D. Модели — отдельные 3D-объекты. Для управления выбери модель в списке декора.</p>
  <button type="button" id="add3d">+ 3D-узел</button>
  <div class="field"><label for="modelFile">Своя модель GLB (до 15 МБ)</label><input id="modelFile" type="file" accept=".glb,model/gltf-binary"></div>
- <p class="hint">Только автономный статический GLB без внешних ресурсов, анимации, скелетов и расширений; текстуры PNG/JPEG. Файлы остаются на устройстве.</p>
+ <p class="hint">Только автономный статический GLB без внешних ресурсов, анимации, скелетов и сжатия; встроенные текстуры PNG/JPEG. Поддерживаются некоторые расширения материалов. Файлы остаются на устройстве.</p>
+ <p class="hint">Blender: File → Export → glTF 2.0 → glTF Binary (.glb); используйте PNG/JPEG в материале и выключите Animation и сжатие. Текстуры встраиваются в GLB.</p>
  <div id="modelControls" hidden>
  <div class="field"><label for="modelTexture">Текстура модели (PNG/JPEG, до 8 МБ)</label><input id="modelTexture" type="file" accept="image/png,image/jpeg"></div>
  <div class="field"><label for="rotX">Поворот X <output id="rotXOut"></output></label><input id="rotX" type="range" min="-180" max="180" step="1"></div>
@@ -17,7 +18,7 @@
  <div id="rotatePad" tabindex="0" role="application" aria-label="Поворот модели перетаскиванием" style="touch-action:none;user-select:none;min-height:90px;display:grid;place-items:center;border:1px solid var(--line);border-radius:8px;cursor:grab">Вращай одним пальцем или мышью ↔ ↕</div>
  <div class="field"><label for="modelParent">Закрепить позицию относительно модели</label><select id="modelParent"></select></div>
  <p class="hint">Связь сохраняет смещение при перемещении родителя; поворот и масштаб не наследуются. Дочернюю модель нельзя двигать отдельно, пока она закреплена.</p></div>
- <p class="hint">PNG, GIF и видео содержат 3D в выбранном ракурсе. Для экспорта модель растрируется до 768 × 768 px; автономный HTML содержит статичный снимок, а не редактируемую 3D-сцену. Web-обои Wallpaper Engine не поддерживаются на Android.</p>`;
+ <p class="hint" id="modelExportHint">PNG, GIF и видео содержат 3D в выбранном ракурсе. Для экспорта модель растрируется до 768 × 768 px; автономный HTML содержит статичный снимок, а не редактируемую 3D-сцену. Web-обои Wallpaper Engine не поддерживаются на Android.</p>`;
  $('decoList').closest('.field').before(ui);
  const $3=id=>document.getElementById(id), model=d=>d&&d.type==='model3d';
  function webgl(){if(renderer)return renderer;try{renderer=new THREE.WebGLRenderer({alpha:true,antialias:true,preserveDrawingBuffer:true});renderer.setPixelRatio(1);renderer.setSize(768,768,false);renderer.setClearColor(0,0);renderer.outputColorSpace=THREE.SRGBColorSpace;return renderer}catch(e){throw Error('WebGL недоступен в этом браузере или на устройстве.')}}
@@ -31,13 +32,55 @@
   const image=document.createElement('canvas');image.width=image.height=768;scenes.set(id,{scene,group,camera,image});
  }
  function redraw(d){const s=scenes.get(d.id);if(!s)return;let r=webgl();s.group.rotation.set(...['rotX','rotY','rotZ'].map(k=>THREE.MathUtils.degToRad(Number(d[k])||0)));r.render(s.scene,s.camera);const c=s.image.getContext('2d');c.clearRect(0,0,768,768);c.drawImage(r.domElement,0,0);decoMedia.set(d.id,{w:768,h:768,duration:1e12,frames:[{image:s.image,end:1e12}]});}
- // Reject all external URLs and optional codecs before GLTFLoader sees any input.
+ // Only material extensions implemented by the bundled loader; never permit codecs,
+ // external resources or extensions attached to other glTF objects.
+ const materialExtensions={
+  KHR_materials_unlit:[], KHR_materials_emissive_strength:[], KHR_materials_ior:[],
+  KHR_materials_clearcoat:['clearcoatTexture','clearcoatRoughnessTexture','clearcoatNormalTexture'],
+  KHR_materials_transmission:['transmissionTexture'], KHR_materials_volume:['thicknessTexture'],
+  KHR_materials_specular:['specularTexture','specularColorTexture'],
+  KHR_materials_sheen:['sheenColorTexture','sheenRoughnessTexture']
+ };
+ const transformExtension='KHR_texture_transform';
+ function checkExtensions(json){
+  const allowed=new Set([...Object.keys(materialExtensions),transformExtension]);
+  for(const key of ['extensionsUsed','extensionsRequired']){
+   if(json[key]!==undefined&&(!Array.isArray(json[key])||json[key].some(x=>typeof x!=='string'||!allowed.has(x))))throw Error('Неподдерживаемое расширение GLB.');
+  }
+  const used=new Set(json.extensionsUsed||[]);
+  if((json.extensionsRequired||[]).some(x=>!used.has(x)))throw Error('Некорректный список расширений GLB.');
+  const locations=new WeakMap();
+  function permit(obj,names){if(obj&&typeof obj==='object'&&!Array.isArray(obj))locations.set(obj,new Set(names))}
+  function texture(info){permit(info,[transformExtension])}
+  for(const m of json.materials||[]){
+   permit(m,Object.keys(materialExtensions));
+   for(const key of ['normalTexture','occlusionTexture','emissiveTexture'])texture(m[key]);
+   for(const key of ['baseColorTexture','metallicRoughnessTexture'])texture(m.pbrMetallicRoughness?.[key]);
+   for(const [name,keys] of Object.entries(materialExtensions))for(const key of keys)texture(m.extensions?.[name]?.[key]);
+  }
+  const pending=[json];
+  while(pending.length){
+   const obj=pending.pop();if(!obj||typeof obj!=='object')continue;
+   for(const [key,value] of Object.entries(obj)){
+    if(key==='extensions'){
+     if(!locations.has(obj))throw Error('Неподдерживаемое расширение GLB.');
+     if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Некорректное расширение GLB.');
+     for(const [name,extension] of Object.entries(value)){
+      if(!locations.get(obj)?.has(name)||!used.has(name)||!extension||typeof extension!=='object'||Array.isArray(extension))throw Error('Неподдерживаемое расширение GLB.');
+     }
+    }
+    if(value&&typeof value==='object')pending.push(value);
+   }
+  }
+ }
+ // Reject external URLs and unsupported extensions before GLTFLoader sees input.
  async function parseGLB(file){
   if(file.size>15*1024*1024||file.size<20)throw Error('GLB должен быть размером до 15 МБ.');
   let buf=await file.arrayBuffer(),v=new DataView(buf);if(v.getUint32(0,true)!==0x46546c67||v.getUint32(4,true)!==2||v.getUint32(8,true)!==buf.byteLength)throw Error('Ожидается корректный GLB 2.0.');
   const len=v.getUint32(12,true);if(v.getUint32(16,true)!==0x4e4f534a||len>buf.byteLength-20)throw Error('Повреждённый GLB.');
   let json;try{json=JSON.parse(new TextDecoder().decode(new Uint8Array(buf,20,len)))}catch(e){throw Error('Некорректный JSON модели.');}
-  if(/"extensions"\s*:/.test(JSON.stringify(json))||(json.extensionsUsed||[]).length||(json.extensionsRequired||[]).length||json.animations?.length||json.skins?.length)throw Error('Анимация, скелеты и расширения GLB пока не поддерживаются.');
+  if(json.animations?.length||json.skins?.length)throw Error('Анимация и скелеты GLB пока не поддерживаются.');
+  checkExtensions(json);
   if((json.buffers||[]).some(b=>b.uri!==undefined)||(json.images||[]).some(i=>i.uri!==undefined))throw Error('Внешние и data-ресурсы в GLB запрещены.');
   if((json.meshes||[]).some(m=>(m.primitives||[]).some(p=>p.targets?.length)))throw Error('Морфинг GLB не поддерживается.');
   if((json.accessors||[]).some(a=>!Number.isSafeInteger(a.count)||a.count<0||a.count>500000)||(json.accessors||[]).length>1000||(json.accessors||[]).reduce((n,a)=>n+a.count,0)>1500000||(json.nodes||[]).length>2000||(json.images||[]).length>16)throw Error('Модель слишком сложная.');
@@ -69,7 +112,7 @@
  $3('modelParent').onchange=()=>{let d=selDec();if(model(d)){d.parent3d=$3('modelParent').value||null;save()}};
  const baseMove=moveTarget;moveTarget=function(target,x,y){let d=target.startsWith('decor:')?state.decs.find(a=>a.id===target.slice(6)):null;if(!model(d))return baseMove(target,x,y);if(d.parent3d&&state.decs.some(a=>a.id===d.parent3d)){status.textContent='Сначала открепи модель от родителя.';return}let group=[d],seen=new Set([d.id]);for(let i=0;i<group.length;i++)for(let child of state.decs.filter(a=>model(a)&&a.parent3d===group[i].id&&!seen.has(a.id))){seen.add(child.id);group.push(child)}let dx=Math.round((x-d.x)*10)/10,dy=Math.round((y-d.y)*10)/10;dx=Math.min(Math.max(dx,-Math.min(...group.map(a=>a.x))),100-Math.max(...group.map(a=>a.x)));dy=Math.min(Math.max(dy,-Math.min(...group.map(a=>a.y))),100-Math.max(...group.map(a=>a.y)));for(let item of group){item.x=Math.round((item.x+dx)*10)/10;item.y=Math.round((item.y+dy)*10)/10}save()};
  $('deleteDeco').addEventListener('click',()=>{let d=selDec();if(!model(d))return;for(let child of state.decs)if(child.parent3d===d.id)child.parent3d=null;remove(d.id);dbDelete('3dmodel:'+d.id).catch(()=>{});dbDelete('3dtex:'+d.id).catch(()=>{})},true);
- for(const id of ['png','gif','video','wallpaperExport']){const button=$(id),original=button.onclick;button.onclick=function(e){if(available())return original.call(this,e)}}
+ for(const id of ['png','gif','video','livePhotoVideo','wallpaperExport']){const button=$(id),original=button.onclick;button.onclick=function(e){if(available())return original.call(this,e)}}
  for(const d of state.decs.filter(model)){loading.add(d.id);(async()=>{try{let blob=await dbGet('3dmodel:'+d.id),tex=await dbGet('3dtex:'+d.id);if(!d.builtin3d&&!blob)throw Error('Файл модели не найден');await create(d,blob,tex);if(!state.decs.includes(d))remove(d.id)}catch(e){status.textContent='Не удалось восстановить 3D «'+decName(d)+'»: '+e.message}finally{loading.delete(d.id)}})()}
  refreshDeco();
 }

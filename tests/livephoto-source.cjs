@@ -24,6 +24,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-'));
   await page.locator('#backgroundSection').evaluate(e=>e.open=true);
   for(const id of ['w','h']) {await page.locator('#'+id).fill('320');await page.locator('#'+id).dispatchEvent('change')}
   await page.waitForFunction(()=>canvas.width===320&&canvas.height===320);
+  assert.equal(await page.locator('#livePhotoPair').isVisible(),true);
   assert.equal(await page.locator('#wallpaperExport').isVisible(),false);
   assert.equal(await page.locator('#livePhotoVideo').isVisible(),true);
   const [dl]=await Promise.all([page.waitForEvent('download',{timeout:30000}),page.locator('#livePhotoVideo').click()]);
@@ -56,7 +57,9 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-'));
   await page.locator('[data-mode="interactive"]').click();
   await page.locator('[data-playback=animation]').click();
   assert.equal(await page.locator('#livePhotoVideo').isVisible(),false);
-  assert.equal(await page.locator('#wallpaperExport').isVisible(),false);
+  assert.equal(await page.locator('#livePhotoPair').isVisible(),false);
+  assert.equal(await page.locator('#wallpaperExport').isVisible(),true);
+  assert.match(await page.locator('#wallpaperExport').innerText(),/только Windows/);
   assert.deepEqual(errors,[]);
   console.log('PASS: offline H.264 MP4 source, mode routing, limits and error cleanup (not Live Photo)');
  } finally {if(browser)await browser.close();fs.rmSync(tmp,{recursive:true,force:true})}

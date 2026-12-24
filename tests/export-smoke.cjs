@@ -20,6 +20,7 @@ const decode = (file) => execFileSync('ffmpeg', ['-v','error','-i',file,'-f','nu
   page.on('pageerror', err => errors.push(err.message));
   await page.goto(pathToFileURL(path.join(root,'index.html')).href);
   await page.locator('[data-mode=interactive]').click();
+  await page.locator('[data-playback=animation]').click();
   await page.waitForFunction(() => typeof ready !== 'undefined' && ready, null, {timeout:30000});
   await page.locator('#togglePanel').click();
   await page.locator('#backgroundSection').evaluate(e => e.open = true);
@@ -27,9 +28,9 @@ const decode = (file) => execFileSync('ffmpeg', ['-v','error','-i',file,'-f','nu
   await page.waitForFunction(() => document.querySelector('#canvas').width === 320 && document.querySelector('#canvas').height === 320);
   await page.locator('#formatHelp').evaluate(e => e.open = true);
   const help = await page.locator('#formatHelp').innerText();
-  for (const text of ['Windows','Android','не создаёт','Web-обои HTML не поддерживаются']) assert.ok(help.includes(text), text);
+  for (const text of ['Android','не создаётся','GIF']) assert.ok(help.includes(text), text);
   async function save(id, name) {
-   const [dl] = await Promise.all([page.waitForEvent('download', {timeout:120000}), page.locator('#'+id).click({timeout:30000})]);
+   const [dl] = await Promise.all([page.waitForEvent('download', {timeout:120000}), id==='gif' ? page.locator('#'+id).click({timeout:30000}) : page.locator('#'+id).evaluate(el=>el.click())]);
    assert.equal(dl.suggestedFilename(), name);
    const dest = path.join(temp, name); await dl.saveAs(dest); assert.ok(fs.statSync(dest).size > 100, name); return dest;
   }

@@ -19,6 +19,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-'));
   await page.goto(pathToFileURL(path.join(root,'index.html')).href);
   await page.waitForFunction(() => typeof ready !== 'undefined' && ready, null, {timeout:30000});
   await page.locator('[data-mode="livephoto"]').click();
+  await page.locator('[data-playback=animation]').click();
   await page.locator('#togglePanel').click();
   await page.locator('#backgroundSection').evaluate(e=>e.open=true);
   for(const id of ['w','h']) {await page.locator('#'+id).fill('320');await page.locator('#'+id).dispatchEvent('change')}
@@ -53,8 +54,9 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-'));
   await page.evaluate(()=>{window.MediaRecorder=window._MediaRecorder});
   await page.locator('#changeOutputMode').click();
   await page.locator('[data-mode="interactive"]').click();
+  await page.locator('[data-playback=animation]').click();
   assert.equal(await page.locator('#livePhotoVideo').isVisible(),false);
-  assert.equal(await page.locator('#wallpaperExport').isVisible(),true);
+  assert.equal(await page.locator('#wallpaperExport').isVisible(),false);
   assert.deepEqual(errors,[]);
   console.log('PASS: offline H.264 MP4 source, mode routing, limits and error cleanup (not Live Photo)');
  } finally {if(browser)await browser.close();fs.rmSync(tmp,{recursive:true,force:true})}
